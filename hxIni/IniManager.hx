@@ -1,8 +1,15 @@
 package hxIni;
 
 import hxIni.IniManager.Ini;
-import sys.io.File;
-import sys.FileSystem;
+
+#if (cpp || neko)
+	import sys.io.File;
+	import sys.FileSystem;
+#elseif (js || html5)
+	import js.Browser;
+#elseif flash
+	import flash.net.SharedObject;
+#end
 
 import Lambda;
 import StringTools;
@@ -47,10 +54,32 @@ class IniManager
 	 */
 	static public function loadFromFile(file: String): Ini
 	{
+		#if (cpp || neko)
 		if (!FileSystem.exists(file))
 			return null;
 
 		return loadFromString( File.getContent(file) );
+
+		#elseif (js || html5)
+		var iniString:String = Browser.window.localStorage.getItem(file);
+
+		if (iniString == null)
+			return null;
+
+		return loadFromString(iniString);
+
+		#elseif flash
+		var sharedObject:SharedObject = SharedObject.getLocal(StringTools.replace(file, " ", "_"));
+
+		if (sharedObject.data.ini == null)
+			return null;
+
+		return loadFromString(cast(sharedObject.data.ini, String));
+
+		#else
+		return null;
+
+		#end
 	}
 
 	/**
@@ -63,12 +92,21 @@ class IniManager
 		// http://stackoverflow.com/questions/3870019/javascript-parser-for-a-string-which-contains-ini-data
 
 		// Regex
+		#if (flash || js || html5)
+		var regexp = {
+			section: ~/^\s*\[\s*([^\]]*)\s*\]\s*$/,
+			param: ~/^([^=]+)=(.*)$/,
+			comment: ~/^; .*$/,
+			blank: ~/^[ \n\r\t]$/
+		};
+		#else
 		var regexp = {
 			section: ~/^\[([^]]*)\]$/,
 			param: ~/^([^=]+)=(.*)$/,
 			comment: ~/^; .*$/,
 			blank: ~/^[ \n\r\t]$/
 		};
+		#end
 
 		var ini: Ini = new Ini();
 		ini[GLOBAL_SECTION] = new IniSection();
@@ -116,9 +154,20 @@ class IniManager
 	 */
 	static public function writeToFile(ini: Ini, file: String): Void
 	{
+		#if (cpp || neko)
 		var file = File.write(file);
 		file.writeString(toString(ini));
 		file.close();
+
+		#elseif (js || html5)
+		Browser.window.localStorage.setItem(file, toString(ini));
+
+		#elseif flash
+		var sharedObject:SharedObject = SharedObject.getLocal(StringTools.replace(file, " ", "_"));
+		sharedObject.data.ini = toString(ini);
+		sharedObject.flush();
+
+		#end
 	}
 
 	/**
