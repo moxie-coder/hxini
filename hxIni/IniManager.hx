@@ -1,16 +1,19 @@
 package hxIni;
 
 import hxIni.IniManager.Ini;
-
-#if (cpp || neko)
-	import sys.io.File;
-	import sys.FileSystem;
+#if sys
+import sys.io.File;
+import sys.FileSystem;
 #elseif (js || html5)
-	import js.Browser;
+import js.Browser;
 #elseif flash
-	import flash.net.SharedObject;
+import flash.net.SharedObject;
 #end
-
+#if openfl
+import openfl.utils.Assets;
+#elseif lime
+import lime.utils.Assets;
+#end
 import Lambda;
 import StringTools;
 
@@ -31,55 +34,69 @@ typedef IniSection = Map<String, String>;
  */
 typedef Ini = Map<String, IniSection>;
 
+// unification
+enum IniSource {
+	File(path:String);
+	Asset(path:String);
+	Raw(data:String);
+}
+
 /**
  * Primary INI manager class. Used for reading and writing INI files.
  * For data format, checkout http://en.wikipedia.org/wiki/INI_file
  * Also, check out http://stackoverflow.com/questions/3870019/javascript-parser-for-a-string-which-contains-ini-data
  * @author Wikiti
  */
-class IniManager
-{
+class IniManager {
 	/**
 	 * Global section name ("Global").
 	 */
-	public static inline var GLOBAL_SECTION: String = "Global";
+	public static inline var GLOBAL_SECTION:String = "Global";
 
-	private function new() { }
+	private function new() {}
 
 	/**
-	 * Read INI data from file.
-	 *
-	 * @param file File to be readed.
-	 * @return An Ini object if reading and parsing work. "null" will be returned if the reading fails.
+	 * Read INI data from a source.
+	 * Supports:
+	 *   - File(path)   -> desktop sys targets
+	 *   - Asset(path)  -> OpenFL/Lime assets
+	 *   - Raw(data)    -> raw string
+	 *   - File(path)   -> JS/HTML5 via localStorage
+	 *   - File(path)   -> Flash via SharedObject
 	 */
-	static public function loadFromFile(file: String): Ini
-	{
-		#if (cpp || neko)
-		if (!FileSystem.exists(file))
-			return null;
+	static public function load(source:IniSource):Ini {
+		return switch (source) {
+			case File(path):
+				#if sys
+				if (!FileSystem.exists(path))
+					return null;
+				loadFromString(File.getContent(path));
+				#elseif (js || html5)
+				var iniString:String = Browser.window.localStorage.getItem(path);
+				if (iniString == null)
+					return null;
+				loadFromString(iniString);
+				#elseif flash
+				var sharedObject:SharedObject = SharedObject.getLocal(StringTools.replace(path, " ", "_"));
+				if (sharedObject.data.ini == null)
+					return null;
+				loadFromString(cast(sharedObject.data.ini, String));
+				#else
+				throw "File not supported on this target";
+				#end
 
-		return loadFromString( File.getContent(file) );
+			case Asset(path):
+				#if (openfl || lime)
+				if (!Assets.exists(path))
+					return null;
+				loadFromString(Assets.getText(path));
+				#else
+				throw "Assets not supported on this target";
+				#end
 
-		#elseif (js || html5)
-		var iniString:String = Browser.window.localStorage.getItem(file);
-
-		if (iniString == null)
-			return null;
-
-		return loadFromString(iniString);
-
-		#elseif flash
-		var sharedObject:SharedObject = SharedObject.getLocal(StringTools.replace(file, " ", "_"));
-
-		if (sharedObject.data.ini == null)
-			return null;
-
-		return loadFromString(cast(sharedObject.data.ini, String));
-
-		#else
-		return null;
-
-		#end
+			case Raw(data):
+				loadFromString(data);
+		}
 	}
 
 	/**
@@ -87,8 +104,7 @@ class IniManager
 	 * @param data String to be loaded.
 	 * @return An Ini object if reading and parsing work. An empty object will be returned if the string is empty.
 	 */
-	static public function loadFromString(data: String): Ini
-	{
+	static public function loadFromString(data:String):Ini {
 		// http://stackoverflow.com/questions/3870019/javascript-parser-for-a-string-which-contains-ini-data
 
 		// Regex
@@ -108,35 +124,29 @@ class IniManager
 		};
 		#end
 
-		var ini: Ini = new Ini();
+		var ini:Ini = new Ini();
 		ini[GLOBAL_SECTION] = new IniSection();
 
 		var splitter = ~/\r\n|\r|\n/g;
 		var lines = splitter.split(data);
-		var section: String = GLOBAL_SECTION;
+		var section:String = GLOBAL_SECTION;
 
 		// Parse
-		for (line in lines)
-		{
+		for (line in lines) {
 			line = StringTools.trim(line);
 
 			// Comment or blank line
-			if (line.length == 0 || regexp.comment.match(line) || regexp.blank.match(line))
-			{
+			if (line.length == 0 || regexp.comment.match(line) || regexp.blank.match(line)) {
 				continue;
 			}
-
 			// Parameter (variable)
-			else if (regexp.param.match(line))
-			{
+			else if (regexp.param.match(line)) {
 				var key = StringTools.trim(regexp.param.matched(1));
 				var value = StringTools.trim(regexp.param.matched(2));
 				ini[section][key] = value;
 			}
-
 			// Section (new)
-			else if (regexp.section.match(line))
-			{
+			else if (regexp.section.match(line)) {
 				// Crear sección si NO existe
 				section = StringTools.trim(regexp.section.matched(1));
 				if (ini[section] == null)
@@ -152,21 +162,19 @@ class IniManager
 	 * @param ini Ini object to write to file.
 	 * @param file File to be writed.
 	 */
-	static public function writeToFile(ini: Ini, file: String): Void
-	{
-		#if (cpp || neko)
+	static public function writeToFile(ini:Ini, file:String):Void {
+		#if sys
 		var file = File.write(file);
 		file.writeString(toString(ini));
 		file.close();
-
 		#elseif (js || html5)
 		Browser.window.localStorage.setItem(file, toString(ini));
-
 		#elseif flash
 		var sharedObject:SharedObject = SharedObject.getLocal(StringTools.replace(file, " ", "_"));
 		sharedObject.data.ini = toString(ini);
 		sharedObject.flush();
-
+		#else
+		trace("IniManager: writeToFile is not supported on this target");
 		#end
 	}
 
@@ -175,14 +183,12 @@ class IniManager
 	 * @param ini Ini object to transform.
 	 * @return String representation of the ini object.
 	 */
-	static public function toString(ini: Ini): String
-	{
-		var result_str: String = "";
+	static public function toString(ini:Ini):String {
+		var result_str:String = "";
 		if (ini == null)
 			return result_str;
 
-		for (section in ini.keys())
-		{
+		for (section in ini.keys()) {
 			if (Lambda.count(ini[section]) == 0)
 				continue;
 
@@ -190,8 +196,7 @@ class IniManager
 				result_str += "[" + section + "]";
 			result_str += "\n";
 
-			for (param in ini[section].keys())
-			{
+			for (param in ini[section].keys()) {
 				result_str += param + "=" + ini[section][param] + "\n";
 			}
 			result_str += "\n";
